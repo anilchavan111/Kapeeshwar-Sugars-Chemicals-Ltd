@@ -1,8 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
 import { env } from './config/env.js';
 import { globalErrorHandler } from './core/errors.js';
 import { prisma } from './core/prisma.js';
@@ -65,6 +69,27 @@ export async function buildApp() {
   await app.register(enterpriseOpsRoutes, { prefix: '/api/v1/enterprise' });
   await app.register(integrationRoutes, { prefix: '/api/v1/integrations' });
   await app.register(reportRoutes, { prefix: '/api/v1/reports' });
+
+  // Serve built React frontend in production / Hostinger single-app deployment
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const frontendDist = path.resolve(currentDir, '../../frontend/dist');
+  if (fs.existsSync(frontendDist)) {
+    await app.register(fastifyStatic, {
+      root: frontendDist,
+      prefix: '/',
+      wildcard: false,
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      if (request.url.startsWith('/api/')) {
+        return reply.status(404).send({
+          success: false,
+          error: { code: 'NOT_FOUND', message: `Route ${request.method}:${request.url} not found` },
+        });
+      }
+      return reply.sendFile('index.html');
+    });
+  }
 
   return app;
 }
