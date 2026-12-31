@@ -1,0 +1,882 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. ORGANISATION, FACTORY & SEASON ISOLATION
+// ============================================================================
+
+model Company {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  name         String
+  nameMr       String
+  legalName    String
+  factoryType  String   @default("PRIVATE") // COOPERATIVE | PRIVATE
+  gstin        String?
+  pan          String?
+  cin          String?
+  address      String
+  taluka       String
+  district     String
+  state        String   @default("Maharashtra")
+  pincode      String?
+  phone        String?
+  email        String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  factories      Factory[]
+  financialYears FinancialYear[]
+}
+
+model Factory {
+  id                   String   @id @default(uuid())
+  companyId            String
+  code                 String   @unique
+  name                 String
+  nameMr               String
+  location             String
+  district             String
+  crushingCapacityTcd  Int      @default(5000)
+  hasDistillery        Boolean  @default(true)
+  hasCogen             Boolean  @default(true)
+  isCooperative        Boolean  @default(false)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  company          Company           @relation(fields: [companyId], references: [id])
+  departments      Department[]
+  seasons          CrushingSeason[]
+  userRoles        UserRole[]
+  approvalRequests ApprovalRequest[]
+  auditLogs        AuditLog[]
+  notifications    Notification[]
+  systemSettings   SystemSetting[]
+  farmers          Farmer[]
+}
+
+model Department {
+  id         String   @id @default(uuid())
+  factoryId  String
+  code       String
+  name       String
+  nameMr     String
+  moduleCode String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  factory   Factory    @relation(fields: [factoryId], references: [id])
+  userRoles UserRole[]
+
+  @@unique([factoryId, code])
+}
+
+model CrushingSeason {
+  id         String    @id @default(uuid())
+  factoryId  String
+  seasonCode String
+  name       String
+  startDate  DateTime
+  endDate    DateTime?
+  status     String    @default("ACTIVE") // PLANNED | ACTIVE | CLOSED
+  isCurrent  Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  factory          Factory           @relation(fields: [factoryId], references: [id])
+  approvalRequests ApprovalRequest[]
+  auditLogs        AuditLog[]
+  farmers          Farmer[]
+
+  @@unique([factoryId, seasonCode])
+}
+
+model FinancialYear {
+  id        String   @id @default(uuid())
+  companyId String
+  fyCode    String
+  startDate DateTime
+  endDate   DateTime
+  status    String   @default("OPEN") // OPEN | CLOSED
+  isCurrent Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, fyCode])
+}
+
+// ============================================================================
+// 2. AUTHENTICATION, RBAC & SECURITY
+// ============================================================================
+
+model User {
+  id                  String    @id @default(uuid())
+  employeeCode        String    @unique
+  username            String    @unique
+  email               String    @unique
+  fullName            String
+  fullNameMr          String?
+  phone               String?
+  avatarUrl           String?
+  passwordHash        String
+  isActive            Boolean   @default(true)
+  isSystemAdmin       Boolean   @default(false)
+  mfaEnabled          Boolean   @default(false)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  defaultFactoryId    String?
+  preferredLanguage   String    @default("en") // en | mr
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  roles            UserRole[]
+  sessions         RefreshSession[]
+  approvalRequests ApprovalRequest[] @relation("RequestedBy")
+  approvalActions  ApprovalAction[]
+  auditLogs        AuditLog[]
+  notifications    Notification[]
+}
+
+model Role {
+  id                  String   @id @default(uuid())
+  code                String   @unique
+  name                String
+  nameMr              String
+  description         String?
+  isSystemRole        Boolean  @default(false)
+  isFinancialApprover Boolean  @default(false)
+  isTechnicalAdmin    Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  permissions RolePermission[]
+  userRoles   UserRole[]
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique // e.g., "farmer:create", "approval:approve"
+  moduleCode  String
+  action      String   // view | create | edit | submit | approve | reject | cancel | reverse | print | export | admin
+  description String?
+  createdAt   DateTime @default(now())
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  id           String   @id @default(uuid())
+  userId       String
+  roleId       String
+  factoryId    String?
+  departmentId String?
+  assignedBy   String?
+  assignedAt   DateTime @default(now())
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  factory    Factory?    @relation(fields: [factoryId], references: [id])
+  department Department? @relation(fields: [departmentId], references: [id])
+
+  @@unique([userId, roleId, factoryId, departmentId])
+}
+
+model RefreshSession {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ============================================================================
+// 3. CENTRAL APPROVAL WORKFLOW ENGINE
+// ============================================================================
+
+model WorkflowDefinition {
+  id         String   @id @default(uuid())
+  code       String   @unique
+  name       String
+  nameMr     String
+  moduleCode String
+  entityType String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  steps    WorkflowStep[]
+  requests ApprovalRequest[]
+}
+
+model WorkflowStep {
+  id                String  @id @default(uuid())
+  workflowId        String
+  stepOrder         Int
+  name              String
+  approverRoleCode  String
+  minAmount         Float?
+  maxAmount         Float?
+  allowSelfApproval Boolean @default(false)
+  escalationHours   Int     @default(48)
+
+  workflow WorkflowDefinition @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, stepOrder])
+}
+
+model ApprovalRequest {
+  id               String    @id @default(uuid())
+  workflowId       String
+  factoryId        String
+  seasonId         String?
+  entityType       String
+  entityId         String
+  documentNumber   String
+  title            String
+  summary          String?
+  amount           Float?
+  requestedById    String
+  currentStepOrder Int       @default(1)
+  status           String    @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED | RETURNED
+  submittedAt      DateTime  @default(now())
+  completedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  workflow    WorkflowDefinition @relation(fields: [workflowId], references: [id])
+  factory     Factory            @relation(fields: [factoryId], references: [id])
+  season      CrushingSeason?    @relation(fields: [seasonId], references: [id])
+  requestedBy User               @relation("RequestedBy", fields: [requestedById], references: [id])
+  actions     ApprovalAction[]
+
+  @@index([factoryId, status])
+  @@index([entityType, entityId])
+}
+
+model ApprovalAction {
+  id        String   @id @default(uuid())
+  requestId String
+  stepOrder Int
+  action    String   // SUBMIT | APPROVE | REJECT | RETURN | CANCEL
+  actorId   String
+  comments  String?
+  actedAt   DateTime @default(now())
+
+  request ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor   User            @relation(fields: [actorId], references: [id])
+
+  @@index([requestId])
+}
+
+// ============================================================================
+// 4. AUDIT LOGS, NOTIFICATIONS & SYSTEM CONFIGURATION
+// ============================================================================
+
+model AuditLog {
+  id             String   @id @default(uuid())
+  factoryId      String?
+  seasonId       String?
+  userId         String?
+  username       String?
+  action         String   // LOGIN | LOGOUT | LOGIN_FAILED | CREATE | UPDATE | DELETE | APPROVE | REJECT | CONFIG_CHANGE
+  moduleCode     String
+  entityType     String
+  entityId       String?
+  documentNumber String?
+  oldValues      String?
+  newValues      String?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  factory Factory?        @relation(fields: [factoryId], references: [id])
+  season  CrushingSeason? @relation(fields: [seasonId], references: [id])
+  user    User?           @relation(fields: [userId], references: [id])
+
+  @@index([factoryId, createdAt])
+  @@index([moduleCode, entityType])
+  @@index([userId])
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  factoryId String?
+  title     String
+  titleMr   String?
+  message   String
+  messageMr String?
+  category  String   @default("INFO") // APPROVAL | SYSTEM | ALERT | INFO
+  linkPath  String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  factory Factory? @relation(fields: [factoryId], references: [id])
+
+  @@index([userId, isRead])
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid())
+  factoryId   String?
+  key         String
+  value       String
+  valueType   String   @default("STRING") // STRING | NUMBER | BOOLEAN | JSON
+  description String?
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+
+  factory Factory? @relation(fields: [factoryId], references: [id])
+
+  @@unique([factoryId, key])
+}
+
+// ============================================================================
+// 5. PHASE 2 INITIAL DOMAIN ENTITY: CANE & FARMER MASTER
+// ============================================================================
+
+model Farmer {
+  id                 String   @id @default(uuid())
+  factoryId          String
+  seasonId           String
+  farmerCode         String
+  fullName           String
+  fullNameMr         String?
+  fatherOrSpouseName String?
+  mobile             String
+  aadhaarLast4       String?
+  village            String
+  taluka             String
+  district           String
+  bankName           String?
+  branchName         String?
+  accountNumber      String?
+  ifscCode           String?
+  landAreaAcres      Float    @default(0)
+  cultivatedAcres    Float    @default(0)
+  caneVariety        String?
+  isMember           Boolean  @default(false)
+  kycStatus          String   @default("PENDING") // PENDING | VERIFIED | REJECTED
+  status             String   @default("PENDING_APPROVAL") // DRAFT | PENDING_APPROVAL | ACTIVE | SUSPENDED
+  createdById        String?
+  approvedById       String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  factory Factory        @relation(fields: [factoryId], references: [id])
+  season  CrushingSeason @relation(fields: [seasonId], references: [id])
+
+  @@unique([factoryId, farmerCode])
+  @@index([factoryId, seasonId, village])
+  @@index([mobile])
+}
+
+// ============================================================================
+// 6. PHASE 2: AGRICULTURE, PROCUREMENT, WEIGHBRIDGE, BILLING & TRANSPORT
+// ============================================================================
+
+model LandPlot {
+  id              String   @id @default(uuid())
+  factoryId       String
+  seasonId        String
+  farmerId        String
+  surveyNumber    String
+  gatNumber       String?
+  village         String
+  totalAcres      Float
+  cultivatedAcres Float
+  irrigationType  String   @default("CANAL") // CANAL | DRIP | WELL | BOREWELL
+  caneVariety     String
+  plantingType    String   @default("PLANT") // PLANT | RATOON
+  plantingDate    DateTime
+  expectedYieldMt Float    @default(0)
+  status          String   @default("REGISTERED")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([factoryId, seasonId, farmerId])
+}
+
+model FieldVisit {
+  id          String   @id @default(uuid())
+  factoryId   String
+  seasonId    String
+  farmerId    String
+  officerName String
+  visitDate   DateTime @default(now())
+  cropStage   String
+  soilNote    String?
+  pestNote    String?
+  inputIssued String?
+  createdAt   DateTime @default(now())
+
+  @@index([factoryId, seasonId])
+}
+
+model FrpRule {
+  id               String    @id @default(uuid())
+  factoryId        String
+  seasonId         String
+  ruleName         String
+  effectiveFrom    DateTime
+  effectiveTo      DateTime?
+  baseRecoveryPct  Float     @default(10.25)
+  baseRatePerMt    Float     @default(3400)
+  premiumPerPctMt  Float     @default(332)
+  transportDedPerMt Float    @default(0)
+  harvestDedPerMt  Float     @default(0)
+  status           String    @default("ACTIVE") // DRAFT | ACTIVE | SUPERSEDED
+  approvedById     String?
+  createdAt        DateTime  @default(now())
+
+  @@index([factoryId, seasonId, status])
+}
+
+model Contractor {
+  id             String   @id @default(uuid())
+  factoryId      String
+  contractorCode String
+  name           String
+  type           String   // HARVESTING | TRANSPORT | BOTH
+  mobile         String
+  vehicleNumber  String?
+  gangSize       Int      @default(0)
+  ratePerMt      Float    @default(0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  @@unique([factoryId, contractorCode])
+}
+
+model VehicleRate {
+  id                 String   @id @default(uuid())
+  factoryId          String
+  seasonId           String
+  vehicleType        String   // BULLOCK_CART | TRACTOR_TROLLEY | TRUCK | SELF_FARMER
+  label              String
+  transportRatePerMt Float    @default(0)
+  harvestRatePerMt   Float    @default(0)
+  isActive           Boolean  @default(true)
+  updatedAt          DateTime @updatedAt
+
+  @@unique([factoryId, seasonId, vehicleType])
+}
+
+model WeighbridgeTransaction {
+  id                 String   @id @default(uuid())
+  factoryId          String
+  seasonId           String
+  slipNumber         String
+  farmerId           String
+  contractorId       String?
+  vehicleType        String   @default("TRACTOR_TROLLEY")
+  vehicleNumber      String
+  driverName         String?
+  weighbridgeNo      String   @default("WB-01")
+  entrySource        String   @default("MANUAL") // MANUAL | HARDWARE_SIMULATED | HARDWARE_SERIAL
+  grossWeightMt      Float
+  tareWeightMt       Float
+  netWeightMt        Float
+  deductionPct       Float    @default(0)
+  acceptedWeightMt   Float
+  transportRatePerMt Float    @default(0)
+  harvestRatePerMt   Float    @default(0)
+  status             String   @default("ACCEPTED") // ACCEPTED | REJECTED | BILLED
+  operatorId         String
+  weighedAt          DateTime @default(now())
+  createdAt          DateTime @default(now())
+
+  @@unique([factoryId, slipNumber])
+  @@index([factoryId, seasonId, farmerId])
+}
+
+model CaneBill {
+  id             String   @id @default(uuid())
+  factoryId      String
+  seasonId       String
+  billNumber     String
+  farmerId       String
+  totalWeightMt  Float
+  ratePerMt      Float
+  grossAmount    Float
+  deductions     Float    @default(0)
+  netPayable     Float
+  paidAmount     Float    @default(0)
+  status         String   @default("POSTED") // DRAFT | POSTED | PARTIAL_PAID | PAID
+  paymentRef     String?
+  journalEntryId String?
+  billedAt       DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@unique([factoryId, billNumber])
+  @@index([factoryId, seasonId, farmerId])
+}
+
+// ============================================================================
+// 7. PHASE 3: PRODUCTION, LAB, BOILER, CO-GEN, DISTILLERY & GODOWN
+// ============================================================================
+
+model CrushingRun {
+  id                 String   @id @default(uuid())
+  factoryId          String
+  seasonId           String
+  runNumber          String
+  shift              String   // A | B | C
+  runDate            DateTime @default(now())
+  caneCrushedMt      Float
+  sugarProducedQtl   Float
+  recoveryPct        Float
+  molassesMt         Float    @default(0)
+  bagasseMt          Float    @default(0)
+  pressMudMt         Float    @default(0)
+  downtimeMinutes    Int      @default(0)
+  steamConsumedMt    Float    @default(0)
+  powerConsumedKwh   Float    @default(0)
+  sugarGrade         String   @default("M-30")
+  createdById        String
+  createdAt          DateTime @default(now())
+
+  @@unique([factoryId, runNumber])
+  @@index([factoryId, seasonId, runDate])
+}
+
+model LabSample {
+  id            String   @id @default(uuid())
+  factoryId     String
+  seasonId      String
+  sampleCode    String
+  source        String   // PRIMARY_JUICE | MIXED_JUICE | SYRUP | MASSECUITE | FINAL_MOLASSES | SUGAR
+  shift         String
+  brixPct       Float
+  polPct        Float
+  purityPct     Float
+  moisturePct   Float    @default(0)
+  icumsacolour  Float    @default(0)
+  phValue       Float    @default(7.0)
+  status        String   @default("APPROVED")
+  chemistId     String
+  testedAt      DateTime @default(now())
+
+  @@unique([factoryId, sampleCode])
+}
+
+model BoilerPowerLog {
+  id               String   @id @default(uuid())
+  factoryId        String
+  seasonId         String
+  logDate          DateTime @default(now())
+  shift            String
+  boilerNo         String   @default("BLR-01")
+  steamGenMt       Float
+  bagasseUsedMt    Float
+  steamPressureBar Float
+  grossGenKwh      Float
+  auxConsumedKwh   Float
+  netExportKwh     Float
+  gridImportKwh    Float    @default(0)
+  source           String   @default("MANUAL") // MANUAL | METER_SIMULATED
+  recordedById     String
+  createdAt        DateTime @default(now())
+
+  @@index([factoryId, seasonId, logDate])
+}
+
+model DistilleryBatch {
+  id               String   @id @default(uuid())
+  factoryId        String
+  seasonId         String
+  batchNumber      String
+  feedstockType    String   // C_MOLASSES | B_HEAVY_MOLASSES | CANE_SYRUP
+  feedstockMt      Float
+  ethanolLitres    Float
+  productGrade     String   // RS | ENA | ETHANOL_99_8
+  alcoholPct       Float
+  status           String   @default("COMPLETED")
+  startedAt        DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  @@unique([factoryId, batchNumber])
+}
+
+model FinishedGoodsLot {
+  id             String   @id @default(uuid())
+  factoryId      String
+  seasonId       String
+  lotNumber      String
+  godownName     String
+  sugarGrade     String   // S-30 | M-30 | L-30 | MOLASSES | BAGASSE | ETHANOL
+  unit           String   @default("QTL") // QTL | MT | KL
+  producedQty    Float
+  dispatchedQty  Float    @default(0)
+  availableQty   Float
+  valuationRate  Float    @default(3500)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([factoryId, lotNumber])
+  @@index([factoryId, sugarGrade])
+}
+
+// ============================================================================
+// 8. PHASE 4: PURCHASE, STORES, SALES & DOUBLE-ENTRY FINANCE
+// ============================================================================
+
+model ChartOfAccount {
+  id          String   @id @default(uuid())
+  factoryId   String?
+  accountCode String   @unique
+  name        String
+  accountType String   // ASSET | LIABILITY | EQUITY | REVENUE | EXPENSE
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model JournalEntry {
+  id             String   @id @default(uuid())
+  factoryId      String
+  seasonId       String?
+  voucherNumber  String
+  voucherDate    DateTime @default(now())
+  narration      String
+  sourceModule   String
+  sourceEntityId String?
+  totalDebit     Float
+  totalCredit    Float
+  status         String   @default("POSTED") // POSTED | REVERSED
+  reversedById   String?
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  lines JournalLine[]
+
+  @@unique([factoryId, voucherNumber])
+  @@index([factoryId, voucherDate])
+}
+
+model JournalLine {
+  id          String @id @default(uuid())
+  entryId     String
+  accountCode String
+  accountName String
+  debit       Float  @default(0)
+  credit      Float  @default(0)
+  costCentre  String?
+
+  entry JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([entryId])
+  @@index([accountCode])
+}
+
+model Vendor {
+  id         String   @id @default(uuid())
+  factoryId  String
+  vendorCode String
+  name       String
+  gstin      String?
+  mobile     String
+  category   String   @default("GENERAL")
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  @@unique([factoryId, vendorCode])
+}
+
+model StoreItem {
+  id           String   @id @default(uuid())
+  factoryId    String
+  itemCode     String
+  name         String
+  category     String
+  unit         String
+  currentStock Float    @default(0)
+  reorderLevel Float    @default(10)
+  avgRate      Float    @default(0)
+  binLocation  String?
+  updatedAt    DateTime @updatedAt
+
+  @@unique([factoryId, itemCode])
+}
+
+model PurchaseOrder {
+  id          String   @id @default(uuid())
+  factoryId   String
+  poNumber    String
+  vendorId    String
+  itemId      String
+  quantity    Float
+  unitRate    Float
+  gstPct      Float    @default(18)
+  totalAmount Float
+  status      String   @default("ISSUED") // ISSUED | RECEIVED | CANCELLED
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@unique([factoryId, poNumber])
+}
+
+model Customer {
+  id           String   @id @default(uuid())
+  factoryId    String
+  customerCode String
+  name         String
+  gstin        String?
+  mobile       String
+  city         String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@unique([factoryId, customerCode])
+}
+
+model SalesInvoice {
+  id             String   @id @default(uuid())
+  factoryId      String
+  seasonId       String
+  invoiceNumber  String
+  customerId     String
+  lotId          String
+  sugarGrade     String
+  quantity       Float
+  ratePerUnit    Float
+  taxableValue   Float
+  gstPct         Float    @default(5)
+  gstAmount      Float
+  totalAmount    Float
+  vehicleNumber  String
+  ewayBillNo     String?
+  journalEntryId String?
+  status         String   @default("DISPATCHED")
+  invoicedAt     DateTime @default(now())
+
+  @@unique([factoryId, invoiceNumber])
+}
+
+// ============================================================================
+// 9. PHASE 5: HR, PAYROLL, MAINTENANCE, COOPERATIVE, FLEET, SAFETY, COMPLIANCE
+// ============================================================================
+
+model Employee {
+  id             String   @id @default(uuid())
+  factoryId      String
+  employeeCode   String
+  fullName       String
+  department     String
+  designation    String
+  employmentType String   @default("PERMANENT") // PERMANENT | SEASONAL | CONTRACT
+  basicSalary    Float
+  hra            Float    @default(0)
+  pfApplicable   Boolean  @default(true)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  @@unique([factoryId, employeeCode])
+}
+
+model PayrollRun {
+  id             String   @id @default(uuid())
+  factoryId      String
+  monthYear      String   // e.g. 2025-12
+  employeeCount  Int
+  totalGross     Float
+  totalPf        Float
+  totalPt        Float
+  totalNetPaid   Float
+  journalEntryId String?
+  status         String   @default("POSTED")
+  runAt          DateTime @default(now())
+
+  @@unique([factoryId, monthYear])
+}
+
+model MaintenanceWorkOrder {
+  id            String   @id @default(uuid())
+  factoryId     String
+  woNumber      String
+  discipline    String   // MECHANICAL | ELECTRICAL | CIVIL
+  equipmentName String
+  woType        String   // PREVENTIVE | BREAKDOWN | PREDICTIVE
+  priority      String   @default("MEDIUM")
+  description   String
+  costEstimate  Float    @default(0)
+  status        String   @default("OPEN") // OPEN | IN_PROGRESS | COMPLETED
+  assignedTo    String?
+  createdAt     DateTime @default(now())
+
+  @@unique([factoryId, woNumber])
+}
+
+model CoopMember {
+  id             String   @id @default(uuid())
+  factoryId      String
+  memberNumber   String
+  fullName       String
+  village        String
+  shareClass     String   @default("CLASS_A")
+  sharesHeld     Int      @default(1)
+  shareCapital   Float    @default(1000)
+  status         String   @default("ACTIVE")
+  admittedAt     DateTime @default(now())
+
+  @@unique([factoryId, memberNumber])
+}
+
+model FleetVehicle {
+  id            String   @id @default(uuid())
+  factoryId     String
+  vehicleNumber String
+  category      String   // TRACTOR | TRUCK | CAR | TANKER
+  driverName    String
+  insuranceExp  DateTime
+  fitnessExp    DateTime
+  fuelLitres    Float    @default(0)
+  status        String   @default("ACTIVE")
+
+  @@unique([factoryId, vehicleNumber])
+}
+
+model SafetyComplianceRecord {
+  id           String    @id @default(uuid())
+  factoryId    String
+  recordType   String    // INCIDENT | LICENCE | ENV_MONITORING | CORRESPONDENCE
+  referenceNo  String
+  title        String
+  category     String
+  dueDate      DateTime?
+  severity     String    @default("LOW")
+  status       String    @default("ACTIVE")
+  details      String?
+  createdAt    DateTime  @default(now())
+
+  @@unique([factoryId, referenceNo])
+}

@@ -1,0 +1,20 @@
+{
+  "name": "kapeeshwar-sugars-erp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kapeeshwar Sugars & Chemicals Ltd. - Integrated Sugar Factory ERP & Management System",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=backend run build && npm --workspace=frontend run build",
+    "test": "npm --workspace=backend test",
+    "db:migrate": "npm --workspace=backend run db:migrate",
+    "db:seed": "npm --workspace=backend run db:seed",
+    "typecheck": "npm --workspace=backend run typecheck && npm --workspace=frontend run typecheck"
+  }
+}
